@@ -1,0 +1,2294 @@
+﻿BatTrack PRD  |  v1.0 Draft
+BatTrack
+Football Batting and Live Match Scoring
+Product Requirements Document – Android
+Includes: UI/UX specification and wireframes, navigation, database schema, scoring engine requirements, Android architecture
+Version 1.0 (Draft)
+21 November 2026
+________________
+
+
+Contents
+1. Document Control and Assumptions
+2. Product Overview
+3. Users, Roles and Permissions
+4. Functional Requirements
+5. UI/UX Design Specification (design system, screens, wireframes)
+6. Information Architecture and Navigation
+7. Database Schema
+8. Scoring Engine Requirements
+9. Backend, API and Live Channel
+10. Android Architecture
+11. Non-Functional Requirements
+12. Analytics, QA and Acceptance
+13. Release Plan, Risks and Open Questions
+________________
+
+
+1. Document Control and Assumptions
+Field
+	Value
+	Product
+	BatTrack – Football Batting and Live Match Scoring (Android)
+	Document type
+	Product Requirements Document (PRD) with UI, data, engine and architecture specification
+	Version / status
+	v1.0 – Draft for engineering and design review
+	Date
+	21 November 2026
+	Platform
+	Android 7.0+ (API 24) phones; tablet-adaptive layouts; target SDK 35
+	Audience
+	Product, Design, Android, Backend, QA, Data
+	
+
+1.1 Key assumptions
+Sport definition. The brief does not define the rules of "Football Batting". BatTrack therefore treats it as a bat-and-ball match played between two football-club style squads, structured in innings with a fixed number of balls or overs, runs and outs. All rules are held in a configurable Rule Set (Section 8.2), so the engine is not hard-coded to one format. If your real rules differ, only the Rule Set defaults and the event catalogue change; screens, schema and architecture stay valid.
+Scoring model. Ball-by-ball, event-sourced, offline-first. The server is the aggregator and broadcaster; the phone of the scorer is the source of truth until synced.
+Back end. Kotlin or Node REST service on PostgreSQL with a WebSocket live channel. Equivalent managed options (Firebase, Supabase) are noted in Section 10.
+	
+
+1.2 Glossary
+Term
+	Meaning
+	Match
+	One fixture between two teams, with one or more innings.
+	Innings
+	A batting turn for one team until overs are used, outs reach the limit, or target is chased.
+	Delivery (Ball)
+	One bowled ball; the atomic scoring event. Illegal deliveries (wide, no-ball) do not count as a legal ball.
+	Out (Wicket)
+	Dismissal of a batter (bowled, caught, LBW, run out, stumped, hit wicket, retired out, other).
+	Striker / Non-striker
+	Batter facing the ball / batter at the other end.
+	Rule Set
+	Versioned configuration of balls per over, overs per innings, players, extras, powerplay, free hit and so on.
+	Scorer
+	User with write access to the live match event stream.
+	Spectator
+	Read-only user following a live match.
+	________________
+
+
+2. Product Overview
+2.1 Vision
+BatTrack lets any local club, school or street team score a match live on a phone in under two taps per ball, keep a trustworthy batting record for every player, and share a live scoreboard with fans, all without needing a signal at the ground.
+2.2 Problem statement
+* Paper scorebooks are slow to share and error-prone; batting records for individual players are lost or inconsistent.
+* Existing scoring apps are built around other formats, assume constant connectivity, and are heavy for casual amateur matches.
+* Coaches and players want batting analytics (runs, strike rate, scoring zones, dismissals) without manual spreadsheets.
+2.3 Goals and non-goals
+Goals (v1)
+	Non-goals (v1)
+	Score a ball in ≤ 2 taps; ≤ 300 ms UI response.
+Fully offline scoring with automatic sync.
+Live scoreboard for spectators with < 3 s latency when online.
+Accurate batting statistics per player, team and tournament.
+Undo / edit of any past ball with full recomputation.
+	Video streaming or highlights.
+Betting, fantasy or payments.
+Umpire decision review (DRS) workflow.
+Wagon-wheel auto-tracking via sensors.
+iOS and web scoring (web read-only view is planned for v1.1).
+	
+
+2.4 Success metrics
+Metric
+	Target (90 days after launch)
+	Matches fully scored per week
+	5,000
+	Median taps per legal ball
+	≤ 1.6
+	Scorer-reported score errors requiring edit after match close
+	< 2% of matches
+	Crash-free sessions
+	≥ 99.5%
+	Spectator live-view sessions per scored match
+	≥ 8
+	Day-30 retention of scorers
+	≥ 35%
+	________________
+
+
+3. Users, Roles and Permissions
+3.1 Personas
+Persona
+	Description
+	Key needs
+	Scorer – "Meera"
+	Volunteer parent or team captain scoring at the ground on a mid-range phone, often with poor signal.
+	Fast keypad, never lose data, easy undo, clear over state.
+	Captain / Coach – "Rohan"
+	Manages squad, batting order, reviews performance.
+	Lineups, batting stats, partnerships, dismissal patterns.
+	Player – "Kabir"
+	Wants a personal batting profile.
+	Career stats, innings history, shareable cards.
+	Spectator – "Anita"
+	Parent or fan not at the ground.
+	Live score, commentary, push alerts for wickets and milestones.
+	Organiser – "Imran"
+	Runs a league or tournament.
+	Fixtures, tables, leaderboards, results approval.
+	3.2 Role matrix
+Capability
+	Guest
+	Spectator
+	Scorer
+	Team Admin
+	Organiser
+	View live matches and scorecards
+	Yes
+	Yes
+	Yes
+	Yes
+	Yes
+	Follow match / receive push
+	No
+	Yes
+	Yes
+	Yes
+	Yes
+	Create match, lineup, toss
+	No
+	No
+	Yes
+	Yes
+	Yes
+	Write ball events, undo / edit
+	No
+	No
+	Yes (own match)
+	Yes
+	Yes
+	Manage team, players, invites
+	No
+	No
+	No
+	Yes
+	Yes
+	Create tournament, fixtures, tables
+	No
+	No
+	No
+	No
+	Yes
+	Lock / finalise result, reopen match
+	No
+	No
+	No
+	Yes
+	Yes
+	Export data (PDF/CSV)
+	No
+	Yes
+	Yes
+	Yes
+	Yes
+	A match can have one active scorer lease at a time (Section 8.8); additional scorers can be granted viewer or hand-over rights.
+________________
+
+
+4. Functional Requirements
+Priority: P0 = launch blocker, P1 = launch target, P2 = post-launch. Each requirement has an ID used by QA test cases.
+4.1 Account and onboarding
+ID
+	Requirement
+	Pri
+	AUTH-1
+	Sign in with phone OTP, Google, or continue as guest (read-only). Guests can upgrade without losing followed matches.
+	P0
+	AUTH-2
+	Profile: name, photo, batting hand, role (batter, bowler, all-rounder, keeper), jersey number, date of birth (optional).
+	P0
+	AUTH-3
+	Account deletion with 30-day grace period and data export (privacy compliance).
+	P1
+	ONB-1
+	Three-screen onboarding: Score, Track, Share. Skippable; first-run coach marks on the scoring keypad.
+	P1
+	4.2 Teams and players
+ID
+	Requirement
+	Pri
+	TEAM-1
+	Create team with name, short code (3–4 chars), colour, logo; invite players by link or phone number.
+	P0
+	TEAM-2
+	Player records can be "claimed" by a registered user; unclaimed placeholder players supported so scoring never blocks.
+	P0
+	TEAM-3
+	Squad management: add/remove, set roles, default batting order, captain, wicketkeeper.
+	P0
+	TEAM-4
+	Merge duplicate players with stat history preserved.
+	P1
+	TEAM-5
+	Guest/opponent team created inline during match setup without full team onboarding.
+	P0
+	4.3 Match setup
+ID
+	Requirement
+	Pri
+	SET-1
+	Wizard: Teams and format → Playing XI and batting order → Toss and opening players → Start. State saved at each step.
+	P0
+	SET-2
+	Select Rule Set (presets: Standard, Short, Street, Custom). Fields: overs, balls per over, players per side, max overs per bowler, wide/no-ball penalty, free hit, powerplay, super over.
+	P0
+	SET-3
+	Substitutes allowed per Rule Set; substitute and impact-player usage recorded on the timeline.
+	P1
+	SET-4
+	Optional venue, date/time, umpires, tournament link.
+	P1
+	SET-5
+	Schedule a future match; reminders to both squads.
+	P2
+	4.4 Live scoring
+ID
+	Requirement
+	Pri
+	SCR-1
+	Keypad for 0,1,2,3,4,5,6 runs; extras (Wd, Nb, Bye, LB, Penalty); Wicket; Undo; Swap ends; End over.
+	P0
+	SCR-2
+	Automatic strike rotation on odd runs and at over end; manual override with audit event.
+	P0
+	SCR-3
+	Wicket sheet captures dismissal type, fielder, runs completed, next batter, who faces next ball.
+	P0
+	SCR-4
+	Bowler selection at over start; enforces max overs per bowler and no consecutive overs.
+	P0
+	SCR-5
+	Unlimited undo of last balls and edit of any historical ball; downstream state recomputed deterministically.
+	P0
+	SCR-6
+	Auto-detect innings end (all out, overs complete, target reached) and prompt confirmation.
+	P0
+	SCR-7
+	Offline-first: all actions work with no network; queued events sync in order when connectivity returns.
+	P0
+	SCR-8
+	Haptic and optional audio feedback; large-key mode; one-handed layout toggle.
+	P1
+	SCR-9
+	Shot direction (wagon-wheel zone) tap on 8 or 12 zones after runs, optional and skippable.
+	P1
+	SCR-10
+	Retired hurt / retired out, batter replaced, bowler injured mid-over, rain interruption with revised target (manual).
+	P1
+	SCR-11
+	Voice commentary shortcuts and wearable (Wear OS) scoring.
+	P2
+	4.5 Live match experience (spectators)
+ID
+	Requirement
+	Pri
+	LIVE-1
+	Live scoreboard: score, overs, run rate, required rate, batters, bowler, last 6 balls; update latency < 3 s on a good network.
+	P0
+	LIVE-2
+	Auto-generated ball-by-ball commentary with editable custom comment per ball.
+	P1
+	LIVE-3
+	Follow a match or team; push notifications for start, wicket, 50/100, innings break, result.
+	P1
+	LIVE-4
+	Share link (deep link and web preview card), QR code at the ground.
+	P1
+	LIVE-5
+	Graceful reconnection with missed-event catch-up via sequence numbers.
+	P0
+	4.6 Batting analytics and statistics
+ID
+	Requirement
+	Pri
+	STAT-1
+	Match scorecard: batting card, bowling card, extras, fall of wickets, partnerships, over-by-over summary, manhattan and worm charts.
+	P0
+	STAT-2
+	Player batting profile: innings, runs, balls faced, average, strike rate, highest score, 30s/50s/100s, 4s/6s, boundary %, dot-ball %, not-outs.
+	P0
+	STAT-3
+	Dismissal analysis by type and by bowler type; scoring zones heatmap.
+	P1
+	STAT-4
+	Phase analysis (powerplay, middle, death) for batters and teams.
+	P1
+	STAT-5
+	Leaderboards by team, tournament, season; filters by format.
+	P1
+	STAT-6
+	Export scorecard as PDF and data as CSV; share player card as image.
+	P1
+	STAT-7
+	Head-to-head batter vs bowler record.
+	P2
+	4.7 Tournaments and administration
+ID
+	Requirement
+	Pri
+	TRN-1
+	Create tournament (league, knockout, group + knockout); add teams; generate fixtures.
+	P1
+	TRN-2
+	Points table with configurable win/tie/no-result points and net run rate tie-breaker.
+	P1
+	TRN-3
+	Organiser can lock a result; further edits require reopen with audit log.
+	P1
+	TRN-4
+	Player of the match, awards and season leaderboards.
+	P2
+	4.8 Settings and support
+* Theme (system/light/dark), language (English and Hindi at launch, string externalisation for others), sound/haptics, keypad size, data saver for live view.
+* Backup status screen: unsynced events count, last sync time, force sync, export local match file for support.
+* In-app help, feedback form, crash and diagnostics opt-in.
+________________
+
+
+5. UI/UX Design Specification
+5.1 Design principles
+* Scoring first. The scoring screen is used for hours under sunlight; it must be glanceable, high contrast and forgiving of errors.
+* Never block the scorer. Missing data (unknown fielder, unclaimed player) can be filled later; the match always continues.
+* Offline is normal. Sync state is always visible but never alarming.
+* Material 3, football-pitch identity. Pitch-green primary, amber for boundaries, red reserved for wickets and destructive actions.
+5.2 Design tokens
+Token
+	Light
+	Dark
+	Usage
+	primary
+	#0B6E4F
+	#4FC09B
+	App bar, primary buttons, selected state
+	primaryContainer
+	#DCEFE7
+	#12382B
+	Selected rows, extras keys, chips
+	accent / boundary
+	#F5A623
+	#FFC25A
+	4s, 6s, milestones, Start Match CTA
+	danger / wicket
+	#D64545
+	#FF8A8A
+	Wicket key, wicket balls, destructive dialogs
+	surface
+	#F4F7F5
+	#0E1512
+	Screen background
+	onSurface
+	#10231C
+	#E3ECE7
+	Primary text
+	outline
+	#D5DED9
+	#33423B
+	Dividers, card borders
+	scoreboard
+	#10231C
+	#050A08
+	Live score hero background
+	Typography (Roboto / Roboto Flex)
+Style
+	Size / weight
+	Use
+	Score hero
+	40 sp / Bold, tabular numerals
+	Team score on scoring and live screens
+	Headline
+	22 sp / Medium
+	Screen titles in body
+	Title
+	16 sp / Medium
+	Cards, list headers
+	Body
+	14 sp / Regular
+	Lists, descriptions
+	Label
+	12 sp / Medium
+	Table headers, chips, captions
+	Keypad
+	24 sp / Bold
+	Run keys (scales with large-key mode)
+	Layout, shape and motion
+* 4-dp grid; screen margin 16 dp; card radius 12 dp; key radius 10 dp; minimum touch target 48 dp (keypad keys ≥ 64 dp tall).
+* Motion: 150–250 ms ease-out; ball chip slides into "This over" row; wicket triggers a short red flash and strong haptic; respect system "remove animations".
+* Accessibility: WCAG AA contrast (≥ 4.5:1), TalkBack labels such as "Four runs, button", colour is never the only signal (wicket shows "W", boundaries show digits), font scaling to 200%.
+5.3 Component library
+Component
+	Description and states
+	ScoreHeader
+	Team code, runs/wickets, overs, CRR, target/required info. States: innings 1, chase, break, completed.
+	BatterRow
+	Name, R, B, 4s, 6s, SR. Striker row highlighted with asterisk and tinted background; swipe to retire.
+	BallChip
+	Circular chip for each delivery: digit, W, Wd, Nb, B, LB. Colour: boundary amber, wicket red, extra light green, dot white.
+	ScoreKey
+	Large keypad button with pressed ripple, long-press for "more" (e.g. long-press 1 for 1 + overthrow).
+	SyncPill
+	Offline / Syncing / Synced Ns ago / Needs attention. Tap opens sync details.
+	BottomSheet
+	Wicket, bowler change, batter change, extras detail, edit ball.
+	MatchCard
+	Teams, scores, status, format, date; live cards show pulsing dot.
+	StatTile
+	Large value + label, trend arrow optional.
+	EmptyState
+	Illustration, one-line explanation, primary action.
+	________________
+
+
+5.4 Screen inventory
+#
+	Screen
+	Purpose
+	Primary actions
+	S01
+	Splash / Onboarding
+	Brand, intro, permissions rationale
+	Get started, Skip
+	S02
+	Sign in
+	Phone OTP, Google, guest
+	Continue
+	S03
+	Home
+	Live now, quick actions, recent matches
+	Start match, open match
+	S04
+	Matches list
+	Tabs: Live, Upcoming, Completed, Mine
+	Filter, open
+	S05
+	Match setup – teams and format
+	Select teams, rule set, overs, toss
+	Next
+	S06
+	Lineup and batting order
+	Choose XI, drag order, add substitute
+	Confirm
+	S07
+	Select openers and opening bowler
+	Pre-innings selection
+	Start innings
+	S08
+	Live scoring
+	Ball-by-ball entry
+	Keypad, Wicket, Undo, Swap
+	S09
+	Wicket sheet
+	Dismissal capture
+	Confirm wicket
+	S10
+	Bowler / Batter change sheets
+	Over and wicket transitions
+	Select
+	S11
+	Innings break / Result
+	Summary and next innings or result
+	Start 2nd innings, Finish
+	S12
+	Match detail (Scorecard)
+	Summary, scorecard, commentary, partnerships, charts
+	Share, export
+	S13
+	Live viewer
+	Spectator real-time view
+	Follow, share
+	S14
+	Teams list and Team detail
+	Squad, stats, invite
+	Add player
+	S15
+	Player profile
+	Batting stats, charts, history
+	Share card
+	S16
+	Stats and Leaderboards
+	Rankings with filters
+	Filter, open player
+	S17
+	Tournaments
+	List, fixtures, points table
+	Create, schedule
+	S18
+	Rule Set editor
+	Create and edit formats
+	Save
+	S19
+	Profile and Settings
+	Account, preferences, sync, help
+	Edit
+	S20
+	Sync and Backup
+	Pending events, export
+	Sync now
+	________________
+
+
+5.5 Wireframes
+The following wireframes are low-fidelity layouts at 360 × 720 dp and define hierarchy, spacing and content. Final visual design is produced in Figma from the tokens above.
+  
+
+Figure 1 – Home, Match Setup, and Batting Order screens
+  
+
+Figure 2 – Live Scoring, Wicket sheet, and Scorecard screens
+  
+
+Figure 3 – Spectator live view, Player profile, and Leaderboards
+________________
+
+
+5.6 Detailed screen specifications
+S03 Home
+* Live Now card (dark scoreboard style): shows the user's in-progress match or most recent followed live match; tap resumes scoring if the user is scorer, else opens live viewer. If none, replaced by "No live matches – start one".
+* Start New Match primary amber button, always visible above the fold.
+* Quick actions row: Teams, Players, Tournaments, Rules.
+* Recent matches: last 10, with result line (e.g. "Won by 3 runs"), format and date; pull-to-refresh.
+* Bottom navigation: Home, Matches, Teams, Stats, Profile.
+S05–S07 Match setup wizard
+* Progress bar of 4 segments; Back preserves entered data; draft stored in Room so the wizard survives process death.
+* Team pickers search local and remote teams; "Add opponent quickly" opens an inline sheet requiring only a name.
+* Overs stepper accepts 1–50; balls per over default 6, editable in custom Rule Set.
+* Lineup: tap to add to XI, drag handle to reorder batting order, role tag (BAT, BOWL, ALL, WK), captain and keeper badges. Validation: minimum players from Rule Set, one keeper optional, no duplicates across teams.
+* Openers and opening bowler step shows striker, non-striker, bowler pickers; Start innings button disabled until all three are set.
+S08 Live scoring (most critical screen)
+Layout from top to bottom (portrait):
+Zone
+	Content
+	Height (dp)
+	App bar
+	Back, match title, SyncPill, overflow menu (Scorecard, Edit match, Retire batter, Change bowler, Penalty, End innings, Settings)
+	56
+	Score header
+	Team code, score/wickets (40 sp), overs, CRR; right side target, required runs off balls, required rate
+	76
+	Batters card
+	Two BatterRows; tap a row to make it striker; long-press to retire
+	72
+	Bowler strip
+	Bowler name, O-M-R-W, current over runs; tap to change bowler
+	36
+	This over
+	Six or more BallChips plus empty slots to show remaining legal balls
+	48
+	Keypad
+	3 × 4 grid: [0 1 2 3] [4 6 Wd Nb] [Bye LB 5/Pen More]
+	3 × 70
+	Action row
+	WICKET (double width, red), Swap ends, Undo
+	56
+	Footer
+	End over / change bowler prompt when over complete; sync state text
+	48
+	Keypad interaction rules
+Input
+	Behaviour
+	Run key (0–6)
+	Records a legal delivery immediately (single tap). Strike rotation applied by engine. 4 and 6 default to boundary; long-press 4 or 6 marks "run" (all-run 4) instead of boundary if allowed.
+	Wd / Nb / Bye / LB
+	Arms an extra: key highlights and the keypad switches to "extra runs" mode (0–6 plus overthrow). Next run key completes the delivery. Wd then 0 = 1 wide. Nb + 4 may be bat-boundary or no-ball byes via a small chooser.
+	5/Pen
+	Opens a small sheet: 5 runs, penalty runs for batting or fielding side.
+	More
+	Opens sheet: overthrows, dead ball, shot direction, custom comment, retired hurt, review.
+	Wicket
+	Opens S09. Required fields minimal: dismissal type and (if applicable) next batter. Everything else optional.
+	Undo
+	Reverts last event with a 4-second Snackbar ("Undone: 4 runs – Redo"). Long-press opens ball history list for editing any previous ball.
+	Swap
+	Manual strike swap, recorded as StrikeOverride event.
+	Edge states
+* Over complete: bottom sheet auto-opens "Select next bowler" (list shows overs bowled and eligibility); cannot be dismissed without selection, but "Decide later" keeps the match paused at the over boundary.
+* Innings complete: full-screen summary with Start 2nd innings / Finish match.
+* Free hit pending: amber "FREE HIT" banner under header; wicket key shows only run-out.
+* Landscape and tablet: keypad moves to a right-hand pane, batters and over history left; same components.
+S09 Wicket sheet
+* Dismissal chips: Bowled, Caught, LBW, Run out, Stumped, Hit wicket, Retired, Other (e.g. obstructing, timed out).
+* Conditional fields: Caught requires fielder (or "Sub" / "Unknown"); Run out requires which batter is out, fielder(s), runs completed; Stumped auto-selects keeper; Bowled and LBW auto-credit bowler.
+* Next batter defaults to next in order; tap to choose another. "Who faces next ball?" resolves crossing on catches (new batter at striker or non-striker end).
+* Confirm records one atomic Wicket event (with any runs and extras on the same delivery).
+S12 Scorecard and charts
+* Tabs: Summary, Scorecard, Commentary, Partnerships, Charts.
+* Scorecard shows batting card with dismissal text ("c Rohit b Khan"), extras breakdown, total, did-not-bat, fall of wickets, bowling card.
+* Charts: Manhattan (runs per over), Worm (cumulative runs), run-rate comparison, scoring zones (wagon wheel).
+* Share PDF and CSV via Android share sheet.
+S15 Player profile
+* Header: photo, name, batting hand, team. Stat tiles: Runs, Average, Strike rate, 50s/100s.
+* Charts: last 10 innings bars, dismissal breakdown, strike rate by phase, scoring zone heatmap.
+* Recent innings list links to the match scorecard. Filters: format, season, opponent.
+Empty, loading and error states
+State
+	Pattern
+	Loading
+	Skeleton shimmer for lists; spinner only for button actions. Scoring screen never shows a blocking loader.
+	Empty
+	Illustration + one sentence + primary action (e.g. "Create your first team").
+	Offline
+	SyncPill shows Offline; read screens show cached data with "Last updated" timestamp.
+	Error
+	Inline message with Retry; critical failures (database corruption) route to S20 with export option.
+	Permission
+	Rationale sheet before notification or storage permission requests.
+	________________
+
+
+6. Information Architecture and Navigation
+6.1 Navigation structure
+Single-activity app using Jetpack Navigation Compose. Five top-level destinations in a bottom navigation bar; the scoring flow is a separate nested graph that hides the bottom bar and traps the back button to protect the scorer.
+Level
+	Destination
+	Route
+	Auth graph
+	Onboarding, Sign in
+	auth/onboarding, auth/signin
+	Tab 1
+	Home
+	home
+	Tab 2
+	Matches (Live, Upcoming, Completed, Mine)
+	matches?tab={tab}
+	Tab 3
+	Teams → Team detail → Player profile
+	teams, team/{teamId}, player/{playerId}
+	Tab 4
+	Stats and Leaderboards, Tournaments
+	stats, tournaments, tournament/{id}
+	Tab 5
+	Profile and Settings, Rule Sets, Sync
+	profile, settings, rules, sync
+	Setup graph (modal flow)
+	Teams/format → Lineup A → Lineup B → Toss/openers
+	setup/{draftId}/teams, /lineup/{side}, /start
+	Scoring graph (full screen)
+	Scoring, Wicket sheet, Change bowler/batter, Innings break, Result
+	score/{matchId}, score/{matchId}/innings/{n}/break, score/{matchId}/result
+	Detail
+	Match detail (tabs), Live viewer
+	match/{matchId}?tab={tab}, live/{matchId}
+	6.2 Navigation map
+From
+	Action
+	To
+	Splash
+	Session valid / first run
+	Home / Onboarding
+	Home
+	Start New Match
+	Setup graph
+	Home
+	Live Now card (scorer)
+	Scoring
+	Home
+	Live Now card (viewer)
+	Live viewer
+	Setup: Toss/openers
+	Start innings
+	Scoring (setup graph popped off back stack)
+	Scoring
+	Over complete
+	Change bowler sheet
+	Scoring
+	Wicket key
+	Wicket sheet → back to Scoring
+	Scoring
+	Innings end
+	Innings break → Scoring (innings 2) or Result
+	Scoring
+	Overflow → Scorecard
+	Match detail (modal over scoring)
+	Result
+	Done
+	Match detail (scoring graph popped)
+	Any match card
+	Tap
+	Match detail; if live, Live viewer tab is selected
+	Team detail
+	Player tap
+	Player profile
+	Leaderboard row
+	Tap
+	Player profile
+	Notification / deep link
+	battrack://live/{id}
+	Live viewer (Home placed under it on back stack)
+	6.3 Back-stack and state rules
+* Back on Scoring never leaves the screen directly; it shows "Leave scoring? Match stays live and saved" with Stay / Leave. Leave pops to Home; resume via Live Now card.
+* Setup wizard drafts persist by draftId; closing and reopening resumes at the last step.
+* Bottom tabs keep independent back stacks (saveState / restoreState).
+* Deep links: battrack://live/{matchId}, battrack://match/{matchId}, battrack://team/{teamId}/join?code=…, plus HTTPS App Links https://battrack.app/m/{matchId}.
+6.4 Key user flows
+Flow A – Score a match end-to-end
+1. Home → Start New Match → choose teams, rule set, overs, toss.
+2. Pick XI and batting order for each team (or reuse last lineup).
+3. Choose openers and opening bowler → Start innings.
+4. Tap keypad per ball; wickets via sheet; bowler change at each over.
+5. Innings break → second innings; target auto-calculated.
+6. Result screen → confirm result and Player of the Match → scorecard shared.
+Flow B – Spectator
+7. Open shared link or Matches → Live.
+8. See live scoreboard, commentary; tap Follow to enable alerts.
+9. Receive wicket/milestone push; tap returns to the live view.
+Flow C – Correct a mistake
+10. Tap Undo for the last ball, or long-press Undo to open ball history.
+11. Select any ball, edit runs/extras/wicket; engine replays events and shows resulting score diff before saving.
+12. Confirm; correction event is synced and spectators see corrected totals.
+________________
+
+
+7. Database Schema
+7.1 Data strategy
+* Local: Room (SQLite, WAL mode) is the working store on the device. All reads are served from Room; UI observes Flow.
+* Remote: PostgreSQL 16 is the system of record. The same logical schema is used; types map as UUID → TEXT, TIMESTAMPTZ → INTEGER (epoch ms), JSONB → TEXT.
+* Event sourcing for scoring: scoring_events is the append-only source of truth. deliveries, innings, batting_entries, bowling_entries, partnerships, fall_of_wickets are projections rebuilt by the Scoring Engine and may be dropped and regenerated at any time.
+* Identifiers: UUIDv7 (time-ordered) generated on device for all entities so records can be created offline without collision.
+* Soft delete and audit: deleted_at on user-managed tables; every edit to scoring events creates a new event and voids the old one (never update in place).
+7.2 Entity relationship overview
+Parent
+	Relationship
+	Child
+	users
+	1 — 0..1
+	players (claimed_by_user_id)
+	teams
+	1 — N
+	team_players (squad membership) — N — 1 players
+	rule_sets
+	1 — N
+	matches
+	tournaments
+	1 — N
+	tournament_teams, matches
+	matches
+	1 — 2
+	match_teams (side A and B)
+	match_teams
+	1 — N
+	match_players (lineup, batting order)
+	matches
+	1 — N
+	innings; scoring_events
+	innings
+	1 — N
+	deliveries, batting_entries, bowling_entries, partnerships, fall_of_wickets
+	matches
+	1 — 0..1
+	scorer_leases (current), match_results
+	players
+	1 — N
+	player_stats_cache (by format and season)
+	
+
+7.3 Core tables
+users
+Registered accounts.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	phone
+	TEXT
+	UNIQUE, nullable (E.164)
+	email
+	TEXT
+	UNIQUE, nullable
+	display_name
+	TEXT
+	NOT NULL
+	photo_url
+	TEXT
+	
+
+	locale
+	TEXT
+	DEFAULT 'en'
+	created_at / updated_at / deleted_at
+	TIMESTAMPTZ
+	Standard audit columns
+	
+
+players
+A person who can bat, bowl or field. May exist without an account.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	claimed_by_user_id
+	UUID
+	FK users.id, nullable, UNIQUE when set
+	full_name
+	TEXT
+	NOT NULL
+	batting_hand
+	TEXT
+	CHECK IN ('RIGHT','LEFT')
+	bowling_style
+	TEXT
+	nullable (e.g. RF, OB)
+	primary_role
+	TEXT
+	CHECK IN ('BAT','BOWL','ALL','WK')
+	jersey_no
+	INT
+	nullable
+	dob
+	DATE
+	nullable, never shown publicly for minors
+	merged_into_player_id
+	UUID
+	FK players.id, set when duplicate merged
+	created_by
+	UUID
+	FK users.id
+	created_at / updated_at / deleted_at
+	TIMESTAMPTZ
+	
+
+	
+
+teams
+A club or squad.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	name
+	TEXT
+	NOT NULL
+	short_code
+	TEXT
+	NOT NULL, 2–4 chars
+	colour_hex
+	TEXT
+	DEFAULT '#0B6E4F'
+	logo_url
+	TEXT
+	
+
+	owner_user_id
+	UUID
+	FK users.id
+	is_guest_team
+	BOOLEAN
+	DEFAULT FALSE (inline opponent)
+	invite_code
+	TEXT
+	UNIQUE
+	created_at / updated_at / deleted_at
+	TIMESTAMPTZ
+	
+
+	
+
+team_players
+Squad membership (a player may be in several teams).
+Column
+	Type
+	Constraints / notes
+	team_id
+	UUID
+	PK part, FK teams.id
+	player_id
+	UUID
+	PK part, FK players.id
+	role
+	TEXT
+	CHECK IN ('ADMIN','PLAYER')
+	default_bat_order
+	INT
+	nullable
+	joined_at / left_at
+	TIMESTAMPTZ
+	
+
+	
+
+rule_sets
+Versioned match rules. Matches reference an immutable version.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	name
+	TEXT
+	NOT NULL
+	version
+	INT
+	NOT NULL; (id, version) is immutable once used
+	overs_per_innings
+	INT
+	NOT NULL, 1–50
+	balls_per_over
+	INT
+	DEFAULT 6, CHECK 1–10
+	players_per_side
+	INT
+	DEFAULT 11
+	max_overs_per_bowler
+	INT
+	nullable (null = unlimited)
+	wide_penalty / noball_penalty
+	INT
+	DEFAULT 1 each
+	wide_rebowl
+	BOOLEAN
+	DEFAULT TRUE
+	free_hit_on_noball
+	BOOLEAN
+	DEFAULT TRUE
+	powerplay_json
+	JSONB
+	e.g. [{"fromOver":1,"toOver":6}]
+	last_man_batting
+	BOOLEAN
+	DEFAULT FALSE (last batter may bat alone)
+	super_over_enabled
+	BOOLEAN
+	DEFAULT FALSE
+	extra_json
+	JSONB
+	Future rule flags, forward compatible
+	owner_user_id
+	UUID
+	FK users.id, nullable for system presets
+	
+
+tournaments / tournament_teams
+Competition containers.
+Column
+	Type
+	Constraints / notes
+	tournaments.id
+	UUID
+	PK
+	tournaments.name, format, season
+	TEXT
+	format IN ('LEAGUE','KNOCKOUT','GROUP_KO')
+	tournaments.points_win / tie / nr
+	INT
+	DEFAULT 2 / 1 / 1
+	tournaments.organiser_user_id
+	UUID
+	FK users.id
+	tournament_teams.tournament_id, team_id
+	UUID
+	Composite PK, FKs
+	tournament_teams.group_label
+	TEXT
+	nullable
+	
+
+7.4 Match tables
+matches
+A fixture and its lifecycle.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	tournament_id
+	UUID
+	FK, nullable
+	rule_set_id / rule_set_version
+	UUID / INT
+	FK rule_sets (composite), NOT NULL
+	status
+	TEXT
+	CHECK IN ('DRAFT','SCHEDULED','LIVE','INNINGS_BREAK','COMPLETED','ABANDONED')
+	scheduled_at / started_at / ended_at
+	TIMESTAMPTZ
+	
+
+	venue
+	TEXT
+	
+
+	toss_winner_team_id
+	UUID
+	FK teams.id
+	toss_decision
+	TEXT
+	CHECK IN ('BAT','FIELD')
+	current_innings_no
+	INT
+	Projection
+	visibility
+	TEXT
+	CHECK IN ('PUBLIC','LINK','PRIVATE'), DEFAULT 'LINK'
+	created_by
+	UUID
+	FK users.id
+	event_seq_head
+	BIGINT
+	Highest accepted scoring_events.seq
+	result_locked
+	BOOLEAN
+	DEFAULT FALSE
+	
+
+match_teams
+The two sides in a match.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	match_id
+	UUID
+	FK matches.id
+	team_id
+	UUID
+	FK teams.id
+	side
+	TEXT
+	CHECK IN ('A','B'), UNIQUE (match_id, side)
+	captain_player_id / keeper_player_id
+	UUID
+	FK players.id
+	
+
+match_players
+Playing XI, substitutes and batting order.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	match_team_id
+	UUID
+	FK match_teams.id
+	player_id
+	UUID
+	FK players.id
+	bat_order
+	INT
+	nullable until announced; UNIQUE (match_team_id, bat_order)
+	is_substitute
+	BOOLEAN
+	DEFAULT FALSE
+	replaced_player_id
+	UUID
+	nullable
+	
+
+innings
+One batting turn (projection; created by InningsStarted event).
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK
+	match_id
+	UUID
+	FK matches.id
+	innings_no
+	INT
+	UNIQUE (match_id, innings_no); super over uses 3, 4
+	batting_match_team_id / bowling_match_team_id
+	UUID
+	FK match_teams.id
+	runs, wickets, legal_balls
+	INT
+	Projection totals
+	extras_wide, extras_noball, extras_bye, extras_legbye, extras_penalty
+	INT
+	DEFAULT 0 each
+	target_runs
+	INT
+	nullable; set for chase, revisable
+	status
+	TEXT
+	CHECK IN ('NOT_STARTED','IN_PROGRESS','COMPLETED')
+	end_reason
+	TEXT
+	ALL_OUT, OVERS_DONE, TARGET_REACHED, DECLARED, ABANDONED
+	
+
+scoring_events (source of truth)
+Append-only log of every scorer action. Nothing is updated except voided_by.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK, generated on device (idempotency key)
+	match_id
+	UUID
+	FK matches.id, indexed
+	seq
+	BIGINT
+	Per-match monotonic counter; UNIQUE (match_id, seq)
+	type
+	TEXT
+	See event catalogue 8.3, e.g. DELIVERY, BOWLER_SELECTED
+	payload
+	JSONB
+	Typed payload (schemaVersion field inside)
+	voided_by_event_id
+	UUID
+	nullable; set when an edit or undo supersedes this event
+	device_id
+	TEXT
+	Originating device
+	lease_epoch
+	INT
+	Fencing token from scorer_leases
+	client_ts / server_ts
+	TIMESTAMPTZ
+	Device clock and server receipt
+	sync_state (local only)
+	TEXT
+	PENDING, SENT, ACKED, REJECTED
+	
+
+deliveries (projection)
+One row per non-voided DELIVERY event, denormalised for fast queries and stats.
+Column
+	Type
+	Constraints / notes
+	id
+	UUID
+	PK = source event id
+	innings_id
+	UUID
+	FK innings.id
+	over_no
+	INT
+	0-based over
+	ball_in_over
+	INT
+	Legal ball index 1..balls_per_over (0 if illegal before first legal)
+	delivery_seq
+	INT
+	Order within innings including illegal deliveries
+	bowler_id / striker_id / non_striker_id
+	UUID
+	FK players.id
+	bat_runs
+	INT
+	Runs off the bat 0–7
+	extra_type
+	TEXT
+	NULL, WIDE, NOBALL, BYE, LEGBYE, PENALTY
+	extra_runs
+	INT
+	Total extra runs including penalty
+	is_legal
+	BOOLEAN
+	Counts toward the over
+	is_boundary_four / is_boundary_six
+	BOOLEAN
+	Bat boundaries only
+	is_free_hit
+	BOOLEAN
+	Delivery was a free hit
+	wicket_type
+	TEXT
+	nullable
+	out_player_id / fielder_id
+	UUID
+	nullable
+	shot_zone
+	INT
+	nullable, 1..8 (or 1..12)
+	comment
+	TEXT
+	nullable custom commentary
+	score_after_runs / score_after_wkts
+	INT
+	Running totals for fast charts
+	
+
+batting_entries (projection)
+Batter line in an innings.
+Column
+	Type
+	Constraints / notes
+	innings_id, player_id
+	UUID
+	Composite PK
+	bat_order
+	INT
+	Actual order of arrival
+	runs, balls_faced, fours, sixes, dots
+	INT
+	DEFAULT 0
+	status
+	TEXT
+	DID_NOT_BAT, BATTING, OUT, RETIRED_HURT, RETIRED_OUT, NOT_OUT
+	dismissal_type, dismissed_by_player_id, fielder_id
+	TEXT / UUID
+	nullable
+	dismissed_delivery_id
+	UUID
+	nullable FK deliveries.id
+	strike_rate
+	REAL
+	Computed on write; display uses recomputation
+	
+
+bowling_entries (projection)
+Bowler line in an innings.
+Column
+	Type
+	Constraints / notes
+	innings_id, player_id
+	UUID
+	Composite PK
+	legal_balls, maidens, runs_conceded, wickets
+	INT
+	
+
+	wides, noballs
+	INT
+	
+
+	dots, fours_conceded, sixes_conceded
+	INT
+	
+
+	
+
+partnerships / fall_of_wickets (projections)
+Derived pairs and wicket markers.
+Column
+	Type
+	Constraints / notes
+	partnerships.id
+	UUID
+	PK
+	partnerships.innings_id, wicket_no
+	UUID, INT
+	Partnership for the Nth wicket
+	partnerships.batter1_id, batter2_id
+	UUID
+	FK players.id
+	partnerships.runs, balls, b1_runs, b2_runs, extras
+	INT
+	
+
+	fall_of_wickets.innings_id, wicket_no
+	UUID, INT
+	Composite PK
+	fall_of_wickets.score, over_text, player_id
+	INT, TEXT, UUID
+	Score at fall, e.g. "5.1"
+	
+
+match_results
+Final outcome (derived, then confirmed).
+Column
+	Type
+	Constraints / notes
+	match_id
+	UUID
+	PK, FK matches.id
+	result_type
+	TEXT
+	WIN, TIE, NO_RESULT, ABANDONED, DRAW
+	winner_match_team_id
+	UUID
+	nullable
+	margin_type / margin_value
+	TEXT / INT
+	RUNS, WICKETS; e.g. 'RUNS', 3
+	player_of_match_id
+	UUID
+	nullable
+	confirmed_by / confirmed_at
+	UUID / TIMESTAMPTZ
+	Organiser or team admin
+	
+
+7.5 Supporting tables
+scorer_leases
+Single-writer control per match.
+Column
+	Type
+	Constraints / notes
+	match_id
+	UUID
+	PK, FK matches.id
+	holder_user_id / holder_device_id
+	UUID / TEXT
+	
+
+	epoch
+	INT
+	Increments on every takeover (fencing token)
+	expires_at
+	TIMESTAMPTZ
+	Heartbeat renewed every 30 s; TTL 90 s
+	
+
+follows, device_tokens, notifications
+Spectator and push infrastructure.
+Column
+	Type
+	Constraints / notes
+	follows.user_id, target_type, target_id
+	UUID, TEXT, UUID
+	target_type IN ('MATCH','TEAM','PLAYER','TOURNAMENT')
+	device_tokens.user_id, fcm_token, platform
+	UUID, TEXT
+	UNIQUE (fcm_token)
+	notifications.id, user_id, kind, payload, sent_at
+	UUID, ...
+	Delivery log and de-duplication
+	
+
+player_stats_cache
+Aggregates for fast profiles and leaderboards (rebuilt from projections).
+Column
+	Type
+	Constraints / notes
+	player_id, rule_format, season
+	UUID, TEXT, TEXT
+	Composite PK
+	innings, not_outs, runs, balls, fours, sixes, fifties, hundreds, ducks
+	INT
+	
+
+	highest_score, highest_not_out
+	INT, BOOLEAN
+	
+
+	dismissals_json
+	JSONB
+	Counts by dismissal type
+	updated_at
+	TIMESTAMPTZ
+	
+
+	
+
+sync_state / outbox (local only)
+Offline queue maintained by Room.
+Column
+	Type
+	Constraints / notes
+	outbox.id
+	INTEGER
+	PK AUTOINCREMENT
+	outbox.entity, entity_id, op, payload
+	TEXT
+	op IN (UPSERT, DELETE)
+	outbox.attempts, last_error, next_retry_at
+	INT, TEXT, INT
+	Exponential backoff
+	sync_state.key, value
+	TEXT
+	e.g. 'cursor:matches', 'last_pull_at'
+	
+
+audit_log
+Administrative actions (server only).
+Column
+	Type
+	Constraints / notes
+	id, actor_user_id, action, entity, entity_id, before_json, after_json, at
+	mixed
+	Result lock/unlock, merges, deletions
+	
+
+7.6 Indexes and constraints
+Index / constraint
+	Purpose
+	scoring_events (match_id, seq) UNIQUE
+	Ordered replay; idempotent ingestion
+	scoring_events (match_id) WHERE voided_by_event_id IS NULL
+	Active events fast path
+	deliveries (innings_id, delivery_seq)
+	Ball-by-ball, charts, commentary
+	deliveries (striker_id), deliveries (bowler_id)
+	Player stats and head-to-head
+	matches (status, scheduled_at DESC)
+	Home and Matches lists
+	match_players (match_team_id, bat_order) UNIQUE
+	Batting order integrity
+	team_players (player_id)
+	My teams lookup
+	follows (target_type, target_id)
+	Fan-out of push notifications
+	CHECK deliveries.bat_runs BETWEEN 0 AND 7; CHECK extra_runs >= 0
+	Data sanity
+	CHECK NOT (is_legal AND extra_type IN (WIDE, NOBALL))
+	Extras cannot be legal balls
+	7.7 Sample DDL
+CREATE TABLE scoring_events (
+  id                 uuid PRIMARY KEY,
+  match_id           uuid NOT NULL REFERENCES matches(id),
+  seq                bigint NOT NULL,
+  type               text   NOT NULL,
+  payload            jsonb  NOT NULL,
+  voided_by_event_id uuid   REFERENCES scoring_events(id),
+  device_id          text   NOT NULL,
+  lease_epoch        int    NOT NULL,
+  client_ts          timestamptz NOT NULL,
+  server_ts          timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (match_id, seq)
+);
+ 
+@Entity(tableName = "scoring_events",
+        indices = [Index(value = ["matchId", "seq"], unique = true)])
+data class ScoringEventEntity(
+    @PrimaryKey val id: String,
+    val matchId: String,
+    val seq: Long,
+    val type: String,
+    val payload: String,            // JSON
+    val voidedByEventId: String?,
+    val deviceId: String,
+    val leaseEpoch: Int,
+    val clientTs: Long,
+    val syncState: String           // PENDING | SENT | ACKED | REJECTED
+)
+
+
+7.8 Data retention and migration
+* Room migrations are explicit and tested with MigrationTestHelper; destructive migration is forbidden for scoring tables.
+* Projections are versioned (projection_version in sync_state); a version bump triggers background rebuild from events.
+* Event payloads carry schemaVersion; upgraders convert old events at read time so history is never rewritten.
+* Soft-deleted data purged after 30 days; account deletion anonymises players while preserving scorecard integrity.
+________________
+
+
+8. Scoring Engine Requirements
+8.1 Engine principles
+* Pure and deterministic. The engine is a Kotlin (JVM, no Android dependency) module: reduce(state, event, ruleSet) → state. The same event list always produces the same state on phone, server and tests.
+* Event-sourced. State = fold(events). Undo and edit are new events that void older ones; state is recomputed by replay from the last snapshot.
+* Validating. Each event is validated against current state and rules before acceptance; invalid events return a typed error, never partial state.
+* Format-agnostic. All thresholds (balls per over, penalties, free hit, bowler limit) come from the Rule Set.
+* Fast. Apply one event in < 5 ms on a low-end device; replay of 500 events < 100 ms; snapshot every 30 events.
+8.2 Rule Set parameters and defaults
+Parameter
+	Default (Standard)
+	Notes
+	overs_per_innings
+	20
+	Short preset 10, Street preset 6
+	balls_per_over
+	6
+	Configurable 1–10
+	players_per_side
+	11
+	Innings ends when wickets = players_per_side − 1 (unless last_man_batting)
+	max_overs_per_bowler
+	ceil(overs / 5)
+	Null for unlimited
+	wide_penalty / noball_penalty
+	1 / 1
+	Added to team and bowler
+	wide_rebowl / noball_rebowl
+	true / true
+	Illegal deliveries are re-bowled
+	free_hit_on_noball
+	true
+	Next legal delivery is a free hit
+	dismissals_on_free_hit
+	RUN_OUT, OBSTRUCTING, HIT_BALL_TWICE
+	Others are not out
+	powerplay
+	Overs 1–6
+	Informational and used for phase stats
+	super_over
+	false
+	Tie-break innings of 1 over, 2 batters
+	follow_on
+	false
+	Not supported in v1
+	8.3 Event catalogue
+Event type
+	Key payload fields
+	Effect
+	MATCH_STARTED
+	tossWinner, decision
+	Creates innings 1 context
+	INNINGS_STARTED
+	inningsNo, strikerId, nonStrikerId, bowlerId
+	Initialises innings state
+	DELIVERY
+	batRuns, extraType?, extraRuns, isBoundary, wicket?, shotZone?, fielder?, comment?
+	Core scoring event
+	BOWLER_SELECTED
+	bowlerId
+	Sets bowler for next over; validates eligibility
+	BATTER_ARRIVED
+	playerId, end
+	New batter after wicket or retirement
+	STRIKE_OVERRIDE
+	strikerId
+	Manual swap; audited
+	RETIRED
+	playerId, kind (HURT or OUT)
+	Removes batter; HURT may return
+	PENALTY_RUNS
+	runs, awardedTo
+	Adds team runs without a ball
+	SUBSTITUTION
+	outPlayerId, inPlayerId, role
+	Updates lineup for fielding/bowling
+	OVER_ENDED_EARLY
+	reason
+	Bowler injured, dead over
+	TARGET_REVISED
+	newTarget, newOvers, reason
+	Manual rain/other revision
+	INNINGS_ENDED
+	reason
+	Closes innings (auto-suggested, scorer confirms)
+	MATCH_ENDED
+	resultType, winner, margin
+	Closes match
+	EVENT_VOIDED
+	targetEventId, replacementEventId?
+	Undo or correction marker
+	8.4 Match state model
+State object
+	Fields
+	MatchState
+	matchId, status, rules, inningsList, currentInningsNo, resultDraft
+	InningsState
+	battingTeam, bowlingTeam, runs, wickets, legalBalls, extras breakdown, strikerId, nonStrikerId, bowlerId, lastBowlerId, overBalls[] (this over), batters map, bowlers map, partnership, fallOfWickets[], freeHitPending, target, status, endReason
+	BatterState
+	runs, balls, fours, sixes, dots, status, dismissal info
+	BowlerState
+	legalBalls, runs, wickets, maidens, wides, noballs, currentOverRuns, isMaidenCandidate
+	Derived (not stored)
+	overs text, CRR, required rate, projected score, boundary %, dot %, win probability (v1.1)
+	Innings lifecycle
+From
+	Trigger
+	To
+	NOT_STARTED
+	INNINGS_STARTED
+	IN_PROGRESS
+	IN_PROGRESS
+	wickets reach limit, balls exhausted, target reached, declared, abandoned
+	COMPLETED (after scorer confirmation)
+	COMPLETED
+	EVENT_VOIDED on the closing delivery
+	IN_PROGRESS (reopened by replay)
+	8.5 Delivery processing rules
+For every DELIVERY the engine executes the following steps in order. Any validation failure aborts the whole event.
+13. Validate context: innings in progress; striker, non-striker and bowler set; bowler eligible; over not already complete.
+14. Classify delivery: legal unless extraType is WIDE or NOBALL (or rule set marks it otherwise).
+15. Compute runs: team runs = batRuns + extraRuns (extraRuns includes the 1-run penalty for Wd/Nb when configured). Bat runs are credited to the striker only for legal or no-ball deliveries, never on wides, byes or leg-byes.
+16. Update batter: if the ball is faced (legal, or no-ball, or bye/leg-bye) increment balls_faced; add bat runs; count 4s and 6s when isBoundary; count dot when batRuns = 0 and no bat extras. Wides do not count as balls faced.
+17. Update bowler: runs conceded = batRuns + wide runs + no-ball penalty + no-ball bat runs; byes and leg-byes are not charged to the bowler. Legal balls increments only for legal deliveries.
+18. Apply wicket (if present): validate dismissal allowed for the delivery type (see 8.6), mark batter out, credit bowler where applicable, record fall of wicket, close partnership, require BATTER_ARRIVED unless all out.
+19. Strike rotation: swap ends if runsRun is odd (runsRun = runs physically completed by batters; boundaries and the wide/no-ball penalty do not count). For a wicket on a run-out, the end of the dismissed batter is taken by the arriving batter.
+20. Over completion: if legal_balls % balls_per_over = 0 after a legal ball, mark over complete, swap ends again, compute maiden, and emit OverCompleted so the UI requests a new bowler.
+21. Free hit: if the delivery was a no-ball and the rule is on, set freeHitPending; clear it after the next legal delivery.
+22. Innings end check: wickets ≥ players_per_side − 1 (or last-man rule), legal_balls = overs × balls_per_over, or (innings 2) runs ≥ target → emit InningsEndSuggested.
+23. Projection update: append to deliveries, partnership, batting and bowling entries; compute score_after fields.
+8.6 Extras and wicket rules
+Delivery
+	Team runs
+	Bowler charged
+	Batter ball faced
+	Legal ball
+	Notes
+	Dot / runs off bat
+	batRuns
+	batRuns
+	Yes
+	Yes
+	4/6 flagged boundary if scorer taps 4/6 key
+	Wide
+	1 + extra runs
+	All
+	No
+	No
+	Runs completed rotate strike; bat runs impossible
+	No-ball
+	1 + batRuns + byes
+	1 + batRuns
+	Yes
+	No
+	Next ball is free hit; byes on no-ball go to extras (nb)
+	Bye
+	runs
+	None
+	Yes
+	Yes
+	Counted as extras (b)
+	Leg-bye
+	runs
+	None
+	Yes
+	Yes
+	Counted as extras (lb)
+	Penalty (5)
+	runs
+	None
+	No
+	No
+	Not a delivery; separate event, no rotation
+	
+
+Dismissal
+	Allowed on
+	Credited to bowler
+	Requires
+	Next ball
+	Bowled
+	Legal ball, not free hit
+	Yes
+	–
+	–
+	Caught
+	Legal, no-ball only if free-hit rule off
+	Yes
+	Fielder (may be unknown)
+	Crossed? flag decides end
+	LBW
+	Legal ball only
+	Yes
+	–
+	–
+	Stumped
+	Legal and wide
+	Yes
+	Keeper
+	–
+	Hit wicket
+	Legal, wide
+	Yes
+	–
+	–
+	Run out
+	Any delivery incl. free hit
+	No
+	Out batter, fielder(s), runs completed
+	Out batter's end replaced
+	Retired out
+	Any time (event)
+	No
+	Batter
+	–
+	Obstructing / Hit ball twice / Timed out
+	Rule-specific
+	No
+	Batter
+	–
+	8.7 Formulas
+Metric
+	Formula
+	Edge cases
+	Overs (display)
+	floor(legalBalls / bpo) . (legalBalls mod bpo)
+	Always one decimal digit; 16.2 means 16 overs 2 balls
+	Current run rate
+	runs × bpo / legalBalls
+	Show "–" when legalBalls = 0
+	Target (chase)
+	inningsOneRuns + 1 (+ penalties awarded) or revised target
+	Manual revision overrides
+	Required rate
+	(target − runs) × bpo / ballsRemaining
+	Show "–" when ballsRemaining = 0
+	Batting strike rate
+	runs / ballsFaced × 100
+	0 when ballsFaced = 0
+	Batting average
+	runs / dismissals
+	"–" when dismissals = 0
+	Boundary %
+	(fours + sixes) / ballsFaced × 100
+	
+
+	Dot-ball %
+	dots / ballsFaced × 100
+	
+
+	Economy
+	runsConceded × bpo / legalBalls
+	
+
+	Maiden
+	Completed over with 0 runs charged to bowler and no wides/no-balls
+	Byes and leg-byes do not break a maiden
+	Net run rate
+	runsFor / oversFacedFor − runsAgainst / oversBowledAgainst
+	If all out, overs faced = full quota
+	Partnership
+	runs and balls between two wicket events
+	Includes extras scored while both at crease
+	Projected score
+	runs + CRR × remainingBalls / bpo
+	Displayed only after 3 overs
+	8.8 Undo, edit, concurrency and sync
+Undo and edit
+* Undo: appends EVENT_VOIDED for the latest active event, then replays; Redo re-appends the voided payload as a new event. History depth unlimited within a match.
+* Edit any ball: the editor creates a replacement event with the same logical position; EVENT_VOIDED links old → new. Engine replays all subsequent events; if a later event becomes invalid (e.g. batter no longer eligible), the UI lists the conflicts and the scorer resolves them before saving.
+* Locked results: after match_results are confirmed, edits require Team Admin or Organiser to reopen; an audit record is written.
+Single-writer lease
+* One active scorer per match, enforced by a lease with epoch (fencing token). Every event includes lease_epoch; the server rejects lower epochs.
+* Takeover: a second scorer requests hand-over; the holder approves, or the lease expires after 90 s without heartbeat (offline holders keep the lease locally and sync on return unless taken over).
+* If a stale offline scorer returns after takeover, the app shows "Another scorer took over" and offers to export unsent events for manual merge by an admin.
+Sync protocol
+24. Client appends events with next local seq (offline allowed) and marks PENDING.
+25. SyncWorker sends batches in order: POST /matches/{id}/events with expectedSeq. Server validates continuity, epoch and schema; replies with ackedSeq.
+26. Server re-runs the same engine to build projections, then publishes the new events on the match WebSocket channel.
+27. On duplicate (same event id) the server returns the original ack (idempotent). On gap, the server returns needFrom, client resends.
+28. Spectator clients subscribe from lastSeq; missed events are fetched by GET /matches/{id}/events?after=seq.
+8.9 Validation rules and error handling
+Code
+	Condition
+	UI response
+	E_NO_BOWLER
+	Delivery before bowler selected
+	Open bowler sheet
+	E_BOWLER_QUOTA
+	Bowler exceeds max overs
+	Disabled in list with reason
+	E_SAME_BOWLER
+	Same bowler bowls consecutive overs
+	Disabled with reason
+	E_OVER_COMPLETE
+	Ball added to completed over
+	Prompt for bowler
+	E_INNINGS_CLOSED
+	Ball after innings ended
+	Offer reopen via undo
+	E_INVALID_DISMISSAL
+	Dismissal not allowed (e.g. LBW on wide)
+	Hide option; explain if forced via API
+	E_BATTER_MISSING
+	Wicket without next batter available
+	Add player prompt or mark all out
+	E_RUNS_RANGE
+	batRuns outside 0–7
+	Block
+	E_STALE_EPOCH
+	Lease lost
+	Read-only banner with takeover options
+	8.10 Engine code contract
+sealed interface ScoringEvent { val id: String; val seq: Long }
+ 
+data class Delivery(
+    override val id: String, override val seq: Long,
+    val batRuns: Int,
+    val extra: Extra? = null,          // Wide | NoBall | Bye | LegBye | Penalty
+    val extraRuns: Int = 0,
+    val isBoundary: Boolean = false,
+    val wicket: Wicket? = null,
+    val shotZone: Int? = null,
+    val runsRun: Int = batRuns,         // physically completed runs
+) : ScoringEvent
+ 
+interface ScoringEngine {
+    fun reduce(state: MatchState, event: ScoringEvent): EngineResult
+    fun replay(events: List<ScoringEvent>, from: Snapshot? = null): MatchState
+}
+ 
+sealed interface EngineResult {
+    data class Ok(val state: MatchState, val signals: List<Signal>) : EngineResult
+    data class Rejected(val code: ErrorCode, val message: String) : EngineResult
+}
+ 
+// Signals drive UI prompts and notifications
+sealed interface Signal {
+    object OverCompleted : Signal
+    data class WicketFell(val batterId: String) : Signal
+    data class Milestone(val playerId: String, val runs: Int) : Signal   // 50, 100
+    data class InningsEndSuggested(val reason: EndReason) : Signal
+    object FreeHitNext : Signal
+}
+
+
+8.11 Acceptance test scenarios
+The engine ships with a golden-file suite (JSON events → expected state). The minimum set below must pass before release; QA extends it with real scorebook data.
+#
+	Scenario
+	Expected result
+	T01
+	Single off the bat on ball 1 of the innings
+	Runs 1, striker faces 1, strike swaps to partner
+	T02
+	Four off the bat (boundary)
+	Runs 4, batter fours +1, no strike change
+	T03
+	Wide with no extra runs
+	Team +1, bowler +1, legal balls unchanged, batter balls unchanged
+	T04
+	Wide + 2 runs run
+	Team +3 (1 + 2), strike unchanged (even runs run)
+	T05
+	No-ball, bat hits 6
+	Team +7, batter +6, bowler +7, legal balls unchanged, free hit set
+	T06
+	Free hit, batter bowled
+	Not out; free hit cleared after the ball
+	T07
+	Free hit, run out
+	Out recorded, bowler not credited
+	T08
+	Bye 1 on 6th legal ball
+	Team +1, strike swaps for the run then swaps for end of over = original striker faces next
+	T09
+	Over of 5 dots plus 1 leg-bye
+	Over is a maiden: leg-byes are not charged to the bowler
+	T10
+	Caught, batters crossed, new batter at striker end per flag
+	Fall of wicket recorded, next striker as selected
+	T11
+	Tenth wicket falls in 11-player rule
+	Innings ends ALL_OUT; no BATTER_ARRIVED required
+	T12
+	Chase: runs reach target on 5th ball of last over
+	InningsEndSuggested TARGET_REACHED; win by N wickets
+	T13
+	Undo a wicket
+	Batter returns to crease, wicket count and bowler wickets restored, partnership re-merged
+	T14
+	Edit ball 3 of over 2 from 1 run to 4 runs
+	Replay shows +3 team runs, strike corrected, later balls unchanged unless invalid
+	T15
+	Bowler tries 5th over with max 4
+	Rejected with E_BOWLER_QUOTA
+	T16
+	Offline: 40 events then sync
+	Server projection identical to client state (hash match)
+	T17
+	Duplicate event upload
+	Idempotent; no double counting
+	T18
+	Tied scores at end
+	Result TIE; super-over prompt if enabled
+	________________
+
+
+9. Backend, API and Live Channel
+9.1 Service overview
+Component
+	Choice
+	Notes
+	API
+	Kotlin (Ktor) or Node (NestJS) REST, JSON, OpenAPI 3 contract
+	Stateless, horizontally scalable
+	Database
+	PostgreSQL 16 + read replica
+	Schema in Section 7
+	Live channel
+	WebSocket (fallback SSE) per match topic; Redis pub/sub for fan-out
+	Sequence numbers for gap recovery
+	Push
+	Firebase Cloud Messaging
+	Topic per match and per team
+	Files
+	Object storage + CDN for logos, photos, exported PDFs
+	Signed URLs
+	Auth
+	Phone OTP, Google Sign-In; short-lived JWT + refresh token
+	Roles and team membership claims
+	Jobs
+	Queue workers: projections rebuild, stats cache, notifications, PDF export
+	
+
+	Managed alternative
+	Firebase (Auth, Firestore, FCM, Functions) or Supabase (Auth, Postgres, Realtime)
+	Engine still runs on device and in a function for verification
+	9.2 REST endpoints (v1)
+Method and path
+	Purpose
+	Auth
+	POST /v1/auth/otp, /v1/auth/verify, /v1/auth/google
+	Sign in
+	None
+	GET/PATCH /v1/me
+	Profile
+	User
+	GET/POST /v1/teams; GET/PATCH/DELETE /v1/teams/{id}
+	Team CRUD
+	User / Team Admin
+	POST /v1/teams/{id}/players, POST /v1/teams/join
+	Squad and invites
+	Team Admin / User
+	GET/POST /v1/players; POST /v1/players/{id}/merge
+	Players
+	User / Admin
+	GET/POST /v1/rule-sets
+	Rule sets
+	User
+	POST /v1/matches; GET /v1/matches?status=&teamId=
+	Create / list matches
+	User
+	GET /v1/matches/{id}
+	Match with projection snapshot
+	Visibility rules
+	POST /v1/matches/{id}/events
+	Append scoring events (batch, idempotent)
+	Scorer lease
+	GET /v1/matches/{id}/events?after={seq}
+	Event catch-up
+	Visibility rules
+	POST /v1/matches/{id}/lease, /lease/heartbeat, /lease/takeover
+	Scorer lease management
+	Scorer
+	GET /v1/matches/{id}/scorecard(.pdf|.csv)
+	Scorecard and exports
+	Visibility rules
+	POST /v1/matches/{id}/result/confirm, /result/reopen
+	Result control
+	Team Admin / Organiser
+	GET /v1/players/{id}/stats?format=&season=
+	Batting statistics
+	Visibility rules
+	GET /v1/leaderboards?metric=&scope=
+	Leaderboards
+	Public
+	CRUD /v1/tournaments, GET /v1/tournaments/{id}/table
+	Tournaments and points table
+	Organiser
+	POST /v1/follows, DELETE /v1/follows/{id}, POST /v1/devices
+	Follow and push registration
+	User
+	GET /v1/sync/changes?cursor=
+	Delta pull for teams, players, matches
+	User
+	9.3 Event upload request/response
+POST /v1/matches/{id}/events
+{
+  "leaseEpoch": 3,
+  "expectedSeq": 41,
+  "events": [
+    { "id": "018f...", "seq": 41, "type": "DELIVERY", "schemaVersion": 1,
+      "payload": { "batRuns": 4, "isBoundary": true, "shotZone": 3 },
+      "clientTs": "2026-11-21T10:14:03Z" }
+  ]
+}
+ 
+200 { "ackedSeq": 41, "stateHash": "9be2...", "headSeq": 41 }
+409 { "error": "SEQ_GAP", "needFrom": 38 }
+409 { "error": "STALE_EPOCH", "currentEpoch": 4 }
+
+
+9.4 Live channel
+* Connect wss://live.battrack.app/v1/matches/{id}?from={lastSeq}; server sends snapshot (current state) then event frames with seq and compact state delta.
+* Heartbeat every 20 s; client reconnects with jittered exponential backoff (1 s → 30 s).
+* Rate limit: spectators get at most 2 updates per second per match (coalesced); scorer ack is immediate.
+* Push triggers: wicket, 50 / 100, innings end, result; de-duplicated per user via notifications.
+________________
+
+
+10. Android Architecture
+10.1 Technology stack
+Concern
+	Choice
+	Language / build
+	Kotlin 2.x, Gradle Kotlin DSL, version catalog, KSP
+	UI
+	Jetpack Compose + Material 3, Navigation Compose (type-safe routes), adaptive layouts (WindowSizeClass)
+	Architecture
+	Clean Architecture, MVVM with unidirectional data flow (UiState / UiEvent / UiEffect)
+	Async
+	Kotlin Coroutines and Flow; StateFlow for UI state; structured concurrency
+	DI
+	Hilt
+	Local data
+	Room (WAL), DataStore (preferences), SQLCipher optional for sensitive fields
+	Network
+	Retrofit + OkHttp (kotlinx.serialization), OkHttp WebSocket, Coil for images
+	Background
+	WorkManager (SyncWorker, StatsWorker), foreground service type dataSync only during active scoring when needed
+	Push
+	Firebase Cloud Messaging
+	Observability
+	Firebase Crashlytics, Performance Monitoring, privacy-reviewed analytics events
+	Quality
+	JUnit5, Turbine, MockK, Robolectric, Compose UI tests, Paparazzi screenshot tests, Detekt, ktlint, Macrobenchmark + Baseline Profiles
+	Min / target SDK
+	minSdk 24, target/compile SDK 35
+	10.2 Layered architecture
+Layer
+	Responsibility
+	Depends on
+	Presentation (feature modules)
+	Compose screens, ViewModels, UiState reducers, navigation entries
+	Domain
+	Domain (pure Kotlin)
+	Use cases, domain models, repository interfaces, ScoringEngine (separate module, no Android)
+	None
+	Data
+	Repositories, Room DAOs, Retrofit services, WebSocket client, mappers, SyncManager
+	Domain
+	Core
+	Design system, common utilities, DI qualifiers, dispatcher provider, logging
+	–
+	
+
+Data flow for one ball
+29. User taps "4" → ScoringScreen sends ScoringUiEvent.RunTapped(4) to ScoringViewModel.
+30. ViewModel calls RecordDeliveryUseCase which builds a Delivery event.
+31. ScoringRepository loads current MatchState (in-memory, from snapshot + replay), calls ScoringEngine.reduce.
+32. On Ok: transaction in Room writes event (PENDING), projections and new snapshot as needed; on Rejected: error surfaced as UiEffect.
+33. Room emits Flow → ViewModel maps to ScoringUiState → Compose recomposes (target < 100 ms tap-to-pixels).
+34. SyncManager observes PENDING count and schedules a unique SyncWorker / pushes through the active socket; ACK updates sync_state.
+10.3 Module structure
+battrack/
+├─ app/                         # Application, MainActivity, NavHost, Hilt entry
+├─ core/
+│  ├─ designsystem/             # Theme, tokens, ScoreKey, BallChip, BatterRow...
+│  ├─ common/                   # Result, DispatcherProvider, time, ids (UUIDv7)
+│  ├─ network/                  # OkHttp, auth interceptor, WebSocket client
+│  ├─ database/                 # Room DB, DAOs, entities, migrations
+│  └─ datastore/                # Preferences
+├─ domain/
+│  ├─ model/                    # Match, Team, Player, RuleSet, Stats
+│  ├─ repository/               # Interfaces
+│  └─ usecase/                  # RecordDelivery, UndoLast, StartInnings, ...
+├─ engine/                      # Pure Kotlin ScoringEngine, golden tests (JVM module)
+├─ data/
+│  ├─ repository/               # Implementations
+│  ├─ sync/                     # SyncManager, SyncWorker, conflict handling
+│  └─ remote/                   # Retrofit APIs, DTOs, mappers
+├─ feature/
+│  ├─ auth/  ├─ home/  ├─ matches/  ├─ setup/  ├─ scoring/
+│  ├─ scorecard/  ├─ live/  ├─ teams/  ├─ players/  ├─ stats/
+│  ├─ tournaments/  ├─ rules/  └─ settings/
+└─ benchmark/                   # Macrobenchmark and baseline profile
+
+
+10.4 Presentation pattern
+data class ScoringUiState(
+    val header: ScoreHeaderUi,
+    val batters: List<BatterRowUi>,
+    val bowler: BowlerStripUi,
+    val thisOver: List<BallChipUi>,
+    val keypadMode: KeypadMode,            // NORMAL | EXTRA_ARMED(type)
+    val freeHit: Boolean,
+    val sync: SyncUi,                      // OFFLINE | SYNCING | SYNCED(ago)
+    val sheet: ScoringSheet?               // Wicket | Bowler | Batter | More
+)
+ 
+sealed interface ScoringUiEvent {
+    data class RunTapped(val runs: Int) : ScoringUiEvent
+    data class ExtraArmed(val type: ExtraType) : ScoringUiEvent
+    object UndoTapped : ScoringUiEvent
+    data class WicketConfirmed(val form: WicketForm) : ScoringUiEvent
+    data class BowlerChosen(val id: String) : ScoringUiEvent
+}
+ 
+@HiltViewModel
+class ScoringViewModel @Inject constructor(
+    private val recordDelivery: RecordDeliveryUseCase,
+    private val observeMatch: ObserveMatchUseCase,
+    savedState: SavedStateHandle
+) : ViewModel() {
+    val state: StateFlow<ScoringUiState> = observeMatch(matchId)
+        .map(::toUi).stateIn(viewModelScope, WhileSubscribed(5_000), Initial)
+    fun onEvent(e: ScoringUiEvent) { /* delegate to use cases, emit effects */ }
+}
+
+
+10.5 Offline-first and sync design
+* Room is the single source of truth for UI; network never drives UI directly.
+* Scoring events are written locally within a single transaction with projections, so the scoreboard never diverges from the event log after a crash.
+* SyncWorker is a unique, expedited-when-possible CoroutineWorker with exponential backoff, NetworkType.CONNECTED, and a persistent notification-free design; during active scoring the app also uses the live socket for sub-second ack.
+* Delta pulls for non-scoring entities (teams, players, matches) use cursor-based /sync/changes; last-write-wins by updated_at with server tie-break, except players and teams where merges are admin actions.
+* Process-death safety: wizard drafts, current match id, and scorer lease are persisted; app restores directly to the scoring screen if a match is live and the user is the scorer.
+* Data integrity: periodic PRAGMA integrity_check, nightly local backup of the active match file (JSON) to app-specific storage, user-exportable from Sync screen.
+10.6 Navigation, DI and state management specifics
+* Type-safe routes defined as @Serializable objects/classes; each feature exposes a NavGraphBuilder extension.
+* Hilt scopes: SingletonComponent for database, network, engine; ViewModelComponent for use cases; an @ActiveMatch scoped holder keeps the in-memory MatchState for the scorer session.
+* Scoring screen keeps screen on (FLAG_KEEP_SCREEN_ON), locks to portrait by default (setting to allow landscape), and uses Modifier.pointerInput with debounce (150 ms) to prevent double-tap duplicates, backed by idempotent event ids.
+* Large-screen support: ListDetailPaneScaffold for matches and scorecards; scoring uses two-pane layout ≥ 600 dp.
+10.7 Security and privacy on device
+* Tokens in EncryptedSharedPreferences / Keystore-backed DataStore; certificate pinning for API; network security config disallows cleartext.
+* Room optionally encrypted with SQLCipher for DOB and phone fields; backups excluded for tokens (dataExtractionRules).
+* Permissions: POST_NOTIFICATIONS (runtime, API 33+), CAMERA only when scanning QR or capturing photo, no location unless user sets venue by map (optional).
+* Play Data Safety and DPDP Act (India) alignment: purpose-limited collection, consent for analytics, minors' data restricted (no public DOB, guardian consent flow for under-18 players in public tournaments).
+10.8 Build, release and CI/CD
+* GitHub Actions: lint, unit tests, engine golden tests, instrumented tests on Gradle Managed Devices, screenshot tests, assemble signed AAB.
+* Build variants: debug, staging, release; feature flags via Firebase Remote Config; staged rollout (5% → 20% → 100%) on Google Play with crash gates.
+* Baseline Profiles and R8 full mode; target APK download size < 25 MB; cold start < 1.5 s on a 2 GB RAM device.
+________________
+
+
+11. Non-Functional Requirements
+Area
+	Requirement
+	Performance
+	Tap-to-UI update ≤ 100 ms (p95); scoring screen frame time 60 fps, ≤ 1% janky frames; cold start ≤ 1.5 s; scorecard open ≤ 500 ms for 500 balls.
+	Reliability
+	Zero lost events: every accepted ball persisted before UI confirms; crash recovery returns to the exact state; sync is idempotent. Server availability 99.9% monthly.
+	Offline
+	Full scoring, lineup editing, stats viewing of cached data without network for at least 8 hours; sync within 60 s of connectivity.
+	Scalability
+	50,000 concurrent live spectators across 5,000 live matches; fan-out latency p95 < 3 s.
+	Battery and data
+	Scoring session ≤ 6% battery/hour with screen on; live view data saver mode (< 30 KB/min).
+	Security
+	TLS 1.2+, OWASP MASVS L1, rate limiting, input validation, role checks on every write, signed share links, audit log for result changes.
+	Privacy
+	Data minimisation, consent screens, delete-my-data, regional hosting option; no ads SDKs in v1.
+	Accessibility
+	TalkBack complete scoring flow, 48 dp targets, font scale 200%, high-contrast and colour-blind-safe cues.
+	Localisation
+	English, Hindi at launch; RTL-ready; locale-aware number and date formats.
+	Compatibility
+	Android 7.0–15, screen 320 dp to tablets, foldables; low-RAM devices (2 GB) supported.
+	Maintainability
+	Engine ≥ 95% line coverage; ViewModels ≥ 80%; modules enforce dependency rules via Gradle checks.
+	________________
+
+
+12. Analytics, QA and Acceptance
+12.1 Analytics events (consented, no PII)
+Event
+	Properties
+	match_setup_started / completed
+	ruleset, overs, duration_ms
+	ball_recorded
+	type, taps_to_record, latency_ms (sampled)
+	undo_used / edit_ball_used
+	age_of_ball, count
+	sync_completed
+	events_synced, queue_age_ms, offline_duration_s
+	live_view_opened
+	source (push, link, in-app), connected_ms
+	share_clicked
+	artifact (scorecard, player_card, link)
+	app_error_surface
+	screen, code
+	12.2 Test strategy
+Level
+	Scope
+	Tools
+	Engine unit and golden
+	All rules, 18+ scenarios, property-based replay equality (random event streams)
+	JUnit5, Kotest property
+	Data
+	DAOs, migrations, sync idempotency, outbox retries
+	Room testing, Robolectric
+	ViewModel
+	State transitions, effects, error handling
+	Turbine, MockK
+	UI
+	Scoring keypad flows, wicket sheet, accessibility checks
+	Compose test, Espresso
+	Screenshot
+	Light/dark, font scales, tablet
+	Paparazzi
+	Integration
+	Two devices (scorer + spectator) against staging
+	Automated device farm
+	Field test
+	Score 10 real matches in poor connectivity with seasoned scorers
+	Manual
+	Performance
+	Startup, jank, memory, battery
+	Macrobenchmark, Perfetto
+	12.3 Definition of done for launch
+* All P0 requirements implemented and traced to automated tests.
+* Engine golden suite and property tests pass with 0 failures; server and client state hash match on 1,000 simulated matches.
+* Crash-free sessions ≥ 99.5% in beta; no data-loss bugs open; TalkBack review passed.
+* Play Store listing, Data Safety form, privacy policy, and support channel ready.
+________________
+
+
+13. Release Plan, Risks and Open Questions
+13.1 Phased roadmap
+Phase
+	Timeline
+	Scope
+	M0 – Foundations
+	Weeks 1–3
+	Rule Set definition, engine spike with golden tests, design system, Figma hi-fi for S03–S12, backend skeleton
+	M1 – Core scoring (alpha)
+	Weeks 4–9
+	Auth, teams/players, setup wizard, live scoring, undo/edit, local persistence, scorecard
+	M2 – Sync and live (beta)
+	Weeks 10–14
+	Scorer lease, sync, WebSocket live viewer, push, share links, exports
+	M3 – Stats and tournaments
+	Weeks 15–19
+	Player profiles, leaderboards, charts, tournaments, points table, Hindi localisation
+	M4 – Hardening and launch
+	Weeks 20–22
+	Field tests, performance, accessibility, security review, staged Play rollout
+	Post-launch
+	Q2 2027
+	Web live view, wagon-wheel enhancements, Wear OS, win probability, video links, iOS
+	13.2 Risks and mitigations
+Risk
+	Impact
+	Mitigation
+	Real "Football Batting" rules differ from assumptions
+	Rework of engine defaults and keypad
+	Rule Set abstraction; validate rules with 3 pilot clubs in M0; golden tests authored from their scorebooks
+	Poor connectivity at grounds
+	Scores not visible live
+	Offline-first design, low-bandwidth live view, QR sharing of last synced state
+	Scorer errors and disputes
+	Trust loss
+	Unlimited undo/edit, audit trail, admin result lock, clear correction notices to spectators
+	Two people scoring same match
+	Conflicting data
+	Single-writer lease with fencing; hand-over flow
+	Low-end device performance
+	Lag during scoring
+	Baseline profiles, light recomposition, engine O(1) per ball, perf budgets in CI
+	Child data and privacy compliance
+	Legal exposure
+	Minimal data, guardian consent, privacy review before beta
+	Scope creep (video, fantasy)
+	Delays
+	Explicit non-goals; roadmap gate reviews
+	13.3 Open questions
+35. Confirm the exact rules of Football Batting (innings structure, dismissal types, scoring values, any football-specific events such as set-pieces or goal-like bonuses).
+36. Which languages beyond English and Hindi are required for launch markets?
+37. Will tournaments need approval workflows with multiple organisers at launch?
+38. Is a web spectator view required at launch or acceptable in v1.1?
+39. Preferred hosting region and data-residency requirements.
+13.4 Approvals
+Role
+	Name
+	Sign-off date
+	Product owner
+	
+
+	
+
+	Design lead
+	
+
+	
+
+	Android lead
+	
+
+	
+
+	Backend lead
+	
+
+	
+
+	QA lead
+	
+
+	
+
+	
+
+Confidential  –  Page

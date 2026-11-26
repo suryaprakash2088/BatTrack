@@ -1,0 +1,6 @@
+{
+  "name": "BatTrack",
+  "description": "Football Batting & Live Match Scoring app with offline-first ball-by-ball engine, Room event-sourced storage, live scoreboard, analytics, and tournament management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

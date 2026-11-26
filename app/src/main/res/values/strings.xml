@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">BatTrack</string>
+    <string name="tagline">Football Batting &amp; Live Match Scoring</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_matches">Matches</string>
+    <string name="nav_teams">Teams</string>
+    <string name="nav_stats">Stats</string>
+    <string name="nav_profile">Profile</string>
+    <string name="leave_scoring_title">Leave scoring?</string>
+    <string name="leave_scoring_message">Match stays live and saved locally in Room. You can resume anytime from Home.</string>
+    <string name="action_stay">Stay</string>
+    <string name="action_leave">Leave</string>
+    <string name="sync_offline_ready">Offline • Saved locally</string>
+    <string name="search_matches_hint">Search by team name or date…</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="export_match_title">Export Match Record</string>
+    <string name="export_match_subtitle">Save a CSV scorecard or JSON backup file to share or move offline.</string>
+    <string name="export_csv_action">Export CSV (.csv)</string>
+    <string name="export_json_action">Export JSON (.json)</string>
+    <string name="export_completed_matches">Export Completed Matches</string>
+</resources>
